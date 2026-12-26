@@ -96,6 +96,8 @@ export interface SettlementPeriod {
 }
 
 export interface GroupState {
+  // Explicit user deletions distinguish a removal from an incomplete snapshot.
+  deletedExpenseIds?: string[];
   carriedDebts?: CarriedDebt[];
   payments?: RecordedPayment[];
   groupName: string;

@@ -81,189 +81,65 @@ export function getSupabaseClient(): SupabaseClient | null {
   }
 }
 
-/**
- * Tải dữ liệu mới nhất từ Supabase Cloud Database về web
- */
-export async function fetchCloudState(): Promise<{ state: GroupState | null; error?: string; source?: string }> {
+// Use the same route for reads and writes. A failed request is ambiguous:
+// the server may already have committed it. Never retry via an unguarded SDK write.
+function headers(): Record<string, string> {
   const config = getSupabaseConfig();
+  return config.url && config.anonKey
+    ? { 'x-supabase-url': config.url, 'x-supabase-key': config.anonKey }
+    : {};
+}
 
-  // 1. Thử gọi qua Server Route /api/sync kèm client headers
-  if (typeof window !== 'undefined') {
-    try {
-      const headers: Record<string, string> = {};
-      if (config.url && config.anonKey) {
-        headers['x-supabase-url'] = config.url;
-        headers['x-supabase-key'] = config.anonKey;
-      }
+export type CloudSnapshot = { state: GroupState | null; updatedAt: string | null; error?: string };
 
-      const res = await fetch('/api/sync', {
-        headers,
-        cache: 'no-store',
-      });
-
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.state && json.state.members) {
-          return { state: json.state as GroupState, source: json.source };
-        }
-        if (json.success && json.state === null) {
-          return { state: null, source: json.source };
-        }
-        if (!json.success && json.error) {
-          return { state: null, error: json.error, source: json.source };
-        }
-      }
-    } catch {
-      // Fallback
-    }
-  }
-
-  // 2. Client SDK Fallback
-  const client = getSupabaseClient();
-  if (!client) return { state: null, error: 'Chưa cấu hình Supabase URL / Key' };
-
+export async function fetchCloudState(): Promise<CloudSnapshot> {
   try {
-    const { data, error } = await client
-      .from('equipay_group_data')
-      .select('state_data')
-      .eq('id', 'default_group')
-      .maybeSingle();
-
-    if (error) {
-      console.warn('Supabase fetch error:', error.message);
-      return { state: null, error: error.message };
+    const res = await fetch('/api/sync', { headers: headers(), cache: 'no-store' });
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error(json.error || 'Không tải được sổ nhóm.');
+    if (json.state === null) return { state: null, updatedAt: null };
+    if (!Number.isFinite(Date.parse(json.updatedAt)) || !Array.isArray(json.state?.members) ||
+        json.state.members.length < 4 || !Array.isArray(json.state.expenses) || !Array.isArray(json.state.history)) {
+      throw new Error('Dữ liệu nhóm hoặc phiên bản không hợp lệ.');
     }
-
-    if (data && data.state_data) {
-      return { state: data.state_data as GroupState, source: 'client_sdk' };
-    }
-
-    return { state: null, error: 'Bảng equipay_group_data chưa có dữ liệu.' };
-  } catch (err: unknown) {
-    console.warn('Cloud fetch exception:', err);
-    return { state: null, error: err instanceof Error ? err.message : String(err) };
+    return { state: json.state, updatedAt: json.updatedAt };
+  } catch (err) {
+    return { state: null, updatedAt: null, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
-/**
- * Đẩy dữ liệu từ web lên Supabase Cloud Database để đồng bộ tất cả các bảng
- */
-type PushResult = { success: boolean; error?: string; source?: string };
+type PushResult = { success: boolean; updatedAt?: string; conflict?: boolean; error?: string; warnings?: string[]; source?: string };
 let pushQueue: Promise<PushResult> = Promise.resolve({ success: true });
 
-export function pushCloudState(state: GroupState): Promise<PushResult> {
-  const push = () => writeCloudState(state);
-  pushQueue = pushQueue.then(push, push);
-  return pushQueue;
-}
-
-async function writeCloudState(state: GroupState): Promise<PushResult> {
-  const config = getSupabaseConfig();
-  let serverError = 'Chưa cấu hình thông tin Supabase';
-
-  // 1. Đẩy qua Server Route /api/sync
-  if (typeof window !== 'undefined') {
+export function pushCloudState(state: GroupState, expectedUpdatedAt: string | null): Promise<PushResult> {
+  const requestHeaders = headers();
+  const push = async (): Promise<PushResult> => {
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (config.url && config.anonKey) {
-        headers['x-supabase-url'] = config.url;
-        headers['x-supabase-key'] = config.anonKey;
-      }
-
       const res = await fetch('/api/sync', {
         method: 'POST',
-        headers,
-        body: JSON.stringify({ state }),
+        headers: { ...requestHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state, expectedUpdatedAt }),
       });
-
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          return { success: true, source: 'server_api' };
-        }
-        serverError = json.error || 'Không thể lưu dữ liệu lên Supabase';
-      } else {
-        serverError = `Lỗi đồng bộ HTTP ${res.status}`;
+      if (res.status === 409) return { success: false, conflict: true };
+      if (!res.ok) return { success: false, error: `Lỗi đồng bộ HTTP ${res.status}` };
+      const json = await res.json();
+      if (!json.success || !Number.isFinite(Date.parse(json.updatedAt))) {
+        return { success: false, error: json.error || 'Chưa xác nhận phiên bản đã lưu.' };
       }
+      return { success: true, updatedAt: json.updatedAt, warnings: json.warnings, source: 'server_api' };
     } catch (err) {
-      serverError = err instanceof Error ? err.message : String(err);
-    }
-  }
-
-  // 2. Đẩy trực tiếp qua Client SDK vào tất cả các bảng Supabase
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      // Bảng 1: equipay_group_data
-      const { error: masterError } = await client
-        .from('equipay_group_data')
-        .upsert({
-          id: 'default_group',
-          state_data: state,
-          updated_at: new Date().toISOString(),
-        });
-      if (masterError) return { success: false, error: masterError.message };
-
-      // Bảng 2: user_accounts (Lưu riêng từng tài khoản đăng nhập)
-      if (state.users && state.users.length > 0) {
-        const userRows = state.users.map((u) => ({
-          id: u.id,
-          username: u.username,
-          password: u.password,
-          display_name: u.displayName || u.username,
-          role: u.role,
-          member_id: u.memberId,
-        }));
-        await client.from('user_accounts').upsert(userRows);
-      }
-
-      // Bảng 3: members (Lưu riêng 4 thành viên & Ngân hàng)
-      if (state.members && state.members.length > 0) {
-        const memberRows = state.members.map((m) => ({
-          id: m.id,
-          name: m.name,
-          avatar: m.avatar,
-          color: m.color,
-          bank_bin: m.bankBin,
-          bank_name: m.bankName,
-          account_number: m.accountNumber,
-          account_name: m.accountName,
-          is_admin: m.isAdmin || false,
-        }));
-        await client.from('members').upsert(memberRows);
-      }
-
-      // Bảng 4: expenses (Lưu riêng các khoản chi tiêu)
-      if (state.expenses && state.expenses.length > 0) {
-        const expenseRows = state.expenses.map((e) => ({
-          id: e.id,
-          title: e.title,
-          amount: e.amount,
-          payer_id: e.payerId,
-          beneficiary_ids: e.beneficiaryIds || [],
-          category: e.category || 'FOOD',
-          date: e.date || new Date().toISOString(),
-          note: e.note || null,
-        }));
-        await client.from('expenses').upsert(expenseRows);
-      }
-
-      return { success: true, source: 'client_sdk_all_tables' };
-    } catch (err: unknown) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
-  }
-
-  return { success: false, error: serverError };
+  };
+  pushQueue = pushQueue.then(push, push);
+  return pushQueue;
 }
 
 /**
  * Lắng nghe thay đổi Realtime từ Supabase khi có thành viên khác vừa thêm chi tiêu
  */
 export function subscribeToCloudChanges(
-  onUpdate: (newState: GroupState) => void
+  onUpdate: () => void
 ): (() => void) | null {
   const client = getSupabaseClient();
   if (!client) return null;
@@ -281,7 +157,7 @@ export function subscribeToCloudChanges(
         },
         (payload) => {
           if (payload.new && 'state_data' in payload.new && payload.new.state_data) {
-            onUpdate(payload.new.state_data as GroupState);
+            onUpdate();
           }
         }
       )

@@ -6,15 +6,6 @@ const STORAGE_KEY = 'EQUIPAY_STATE_V3';
 const AUTH_KEY = 'EQUIPAY_CURRENT_USER_V3';
 const PENDING_SYNC_KEY = 'EQUIPAY_PENDING_SYNC_V1';
 
-export function hasPendingSync(): boolean {
-  return typeof window !== 'undefined' && localStorage.getItem(PENDING_SYNC_KEY) === 'true';
-}
-
-export function setPendingSync(pending: boolean): void {
-  if (pending) localStorage.setItem(PENDING_SYNC_KEY, 'true');
-  else localStorage.removeItem(PENDING_SYNC_KEY);
-}
-
 const INITIAL_EXPENSES: Expense[] = [];
 
 export const INITIAL_STATE: GroupState = {
@@ -27,46 +18,63 @@ export const INITIAL_STATE: GroupState = {
   users: [DEFAULT_ADMIN_USER],
 };
 
-export function getInitialState(): GroupState {
-  if (typeof window === 'undefined') return INITIAL_STATE;
+// State, the base of unsent edits and their version must survive reload together.
+// Do not mix sync metadata into exports or the group object sent to Supabase.
+export type LocalCopy = {
+  state: GroupState;
+  version: string | null;
+  pending: boolean;
+  base?: GroupState;
+  token?: string;
+};
 
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed.members && parsed.members.length >= 4) {
-        return {
-          ...INITIAL_STATE,
-          ...parsed,
-          users: parsed.users && parsed.users.length > 0 ? parsed.users : [DEFAULT_ADMIN_USER],
-          settlementMode: parsed.settlementMode || 'PAIRWISE',
-        };
-      }
+export const JOURNAL = 'EQUIPAY_SYNC_V4';
+export const BACKUP = 'EQUIPAY_BEFORE_SYNC';
+
+export function loadCopy(): LocalCopy {
+  const current = localStorage.getItem(JOURNAL);
+  if (current !== null) {
+    const copy = JSON.parse(current) as LocalCopy;
+    if (!copy.token || typeof copy.pending !== 'boolean' ||
+        (copy.version !== null && !Number.isFinite(Date.parse(copy.version))) ||
+        !Array.isArray(copy.state?.members) || !Array.isArray(copy.state.expenses) ||
+        !Array.isArray(copy.state.history) || !Array.isArray(copy.state.users)) {
+      throw new Error('Bản đồng bộ trên máy không hợp lệ.');
     }
-  } catch (err) {
-    console.error('Failed to load from storage:', err);
+    return copy;
   }
+  const old = localStorage.getItem(STORAGE_KEY);
+  const pending = localStorage.getItem(PENDING_SYNC_KEY) === 'true';
+  if (!old && pending) throw new Error('Thiếu dữ liệu chờ đồng bộ.');
+  const parsed = old ? JSON.parse(old) : INITIAL_STATE;
+  if (!Array.isArray(parsed.members) || !Array.isArray(parsed.expenses) || !Array.isArray(parsed.history)) {
+    throw new Error('Không đọc được sổ trên máy.');
+  }
+  return {
+    state: { ...INITIAL_STATE, ...parsed, users: parsed.users?.length ? parsed.users : INITIAL_STATE.users },
+    version: null, pending,
+  };
+}
 
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_STATE));
-  } catch {
-    // Ignore
-  }
-  return INITIAL_STATE;
+export function persistCopy(copy: LocalCopy): LocalCopy {
+  const saved = { ...copy, token: crypto.randomUUID() };
+  localStorage.setItem(JOURNAL, JSON.stringify(saved));
+  return saved;
+}
+
+export function getInitialState(): GroupState {
+  return typeof window === 'undefined' ? INITIAL_STATE : loadCopy().state;
+}
+
+export function hasPendingSync(): boolean {
+  return typeof window !== 'undefined' && loadCopy().pending;
 }
 
 export function saveState(state: GroupState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (err) {
-    console.error('Failed to save to storage:', err);
-  }
+  const copy = loadCopy();
+  persistCopy({ ...copy, state, pending: true, base: copy.base ?? copy.state });
 }
 
-/**
- * Quản lý phiên đăng nhập hiện tại
- */
 export function getCurrentUser(): UserAccount | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -98,7 +106,8 @@ export function setCurrentUser(user: UserAccount | null): void {
  */
 export function archiveCurrentPeriod(
   state: GroupState,
-  title: string
+  title: string,
+  persist = true
 ): GroupState {
   const totalAmount = state.expenses.reduce((sum, e) => sum + e.amount, 0);
   // A repeated click after closing must not create another empty period.
@@ -135,6 +144,6 @@ export function archiveCurrentPeriod(
     history: [newPeriod, ...state.history],
   };
 
-  saveState(newState);
+  if (persist) saveState(newState);
   return newState;
 }

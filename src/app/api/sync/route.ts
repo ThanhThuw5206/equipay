@@ -103,9 +103,9 @@ export async function GET(req: NextRequest) {
       message: 'Bảng equipay_group_data đã sẵn sàng nhưng chưa có bản ghi.',
       source,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { success: false, error: err.message || String(err), source },
+      { success: false, error: err instanceof Error ? err.message : String(err), source },
       { status: 500 }
     );
   }
@@ -130,34 +130,35 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const state: GroupState = body.state;
+    const expected = body.expectedUpdatedAt;
+    // A null version means create-only. Older clients must reload before writing.
+    if (expected !== null && (typeof expected !== 'string' || !Number.isFinite(Date.parse(expected)))) {
+      return NextResponse.json({ success: false, error: 'Hãy tải lại EquiPay trước khi đồng bộ.' }, { status: 428 });
+    }
 
-    if (!state) {
+    if (!Array.isArray(state?.members) || state.members.length < 4 ||
+        !Array.isArray(state.expenses) || !Array.isArray(state.history) || !Array.isArray(state.users)) {
       return NextResponse.json(
         { success: false, error: 'Thiếu dữ liệu state trong request' },
         { status: 400 }
       );
     }
 
-    // 1. Lưu Bảng Chính: equipay_group_data
-    const { error: masterErr } = await supabase
-      .from('equipay_group_data')
-      .upsert({
-        id: 'default_group',
-        state_data: state,
-        updated_at: new Date().toISOString(),
-      });
-
-    if (masterErr) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: masterErr.message,
-          hint: 'Đảm bảo bạn đã chạy file supabase_schema.sql trong Supabase SQL Editor!',
-          source,
-        },
-        { status: 200 }
-      );
+    // Compare and write in ONE statement. Never upsert over a newer snapshot.
+    const timestamp = Math.max(Date.now(), expected ? Date.parse(expected) + 1 : 0);
+    const row = { state_data: state, updated_at: new Date(timestamp).toISOString() };
+    const table = supabase.from('equipay_group_data');
+    const mutation = expected === null
+      ? table.insert({ id: 'default_group', ...row })
+      : table.update(row).eq('id', 'default_group').eq('updated_at', expected);
+    const { data, error: masterErr } = await mutation.select('updated_at').maybeSingle();
+    if (masterErr?.code === '23505' || (!masterErr && !data)) {
+      return NextResponse.json({ success: false, error: 'Sổ nhóm đã thay đổi.' }, { status: 409 });
     }
+    if (masterErr || !data?.updated_at) {
+      return NextResponse.json({ success: false, error: masterErr?.message || 'Không xác định được phiên bản.' }, { status: 500 });
+    }
+    const warnings: string[] = [];
 
     // 2. Lưu Bảng Members (Tên, Ngân hàng, STK của 4 thành viên)
     if (state.members && state.members.length > 0) {
@@ -172,7 +173,8 @@ export async function POST(req: NextRequest) {
         account_name: m.accountName || '',
         is_admin: m.isAdmin || false,
       }));
-      await supabase.from('members').upsert(memberRows);
+      const { error } = await supabase.from('members').upsert(memberRows);
+      if (error) warnings.push('members');
     }
 
     // 3. Lưu Bảng User Accounts (Tài khoản đăng nhập)
@@ -185,7 +187,8 @@ export async function POST(req: NextRequest) {
         role: u.role || 'MEMBER',
         member_id: u.memberId,
       }));
-      await supabase.from('user_accounts').upsert(userRows);
+      const { error } = await supabase.from('user_accounts').upsert(userRows);
+      if (error) warnings.push('user_accounts');
     }
 
     // 4. Lưu Bảng Expenses (Các khoản chi tiêu)
@@ -200,17 +203,19 @@ export async function POST(req: NextRequest) {
         date: e.date || new Date().toISOString(),
         note: e.note || null,
       }));
-      await supabase.from('expenses').upsert(expenseRows);
+      const { error } = await supabase.from('expenses').upsert(expenseRows);
+      if (error) warnings.push('expenses');
     }
 
     return NextResponse.json({
       success: true,
-      message: 'Đã lưu và đồng bộ thành công vào tất cả các bảng Supabase (members, user_accounts, expenses, group_data)!',
+      updatedAt: data.updated_at,
+      warnings,
       source,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { success: false, error: err.message || String(err), source },
+      { success: false, error: err instanceof Error ? err.message : String(err), source },
       { status: 500 }
     );
   }

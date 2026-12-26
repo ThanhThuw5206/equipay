@@ -1,15 +1,16 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { Member, UserAccount } from '@/types';
+import { equal } from '@/lib/reconcile';
 import { VIETNAM_BANKS } from '@/lib/constants';
-import { X, Check, Building, CreditCard, User, Shield, Key, Lock } from 'lucide-react';
+import { X, Check, Shield, Key, Lock } from 'lucide-react';
 
 interface MemberSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   members: Member[];
-  onSaveMembers: (updatedMembers: Member[], newPin?: string) => void;
+  onSaveMembers: (updatedMembers: Member[], newPin?: string) => boolean;
   adminPin?: string;
   selectedMemberId?: string | null;
   currentUser?: UserAccount | null;
@@ -40,17 +41,7 @@ export const MemberSettingsModal: React.FC<MemberSettingsModalProps> = ({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [permissionAlert, setPermissionAlert] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      setLocalMembers(members);
-      if (isAdmin) {
-        setActiveTabId(selectedMemberId || members[0]?.id || 'mem_1');
-      } else {
-        setActiveTabId(myMemberId || members[0]?.id || 'mem_1');
-      }
-      setPermissionAlert(null);
-    }
-  }, [isOpen, selectedMemberId, members, isAdmin, myMemberId]);
+  const initial = useRef({ members, adminPin });
 
   if (!isOpen) return null;
 
@@ -69,7 +60,7 @@ export const MemberSettingsModal: React.FC<MemberSettingsModalProps> = ({
     setActiveTabId(memberId);
   };
 
-  const handleUpdateCurrentMember = (field: keyof Member, value: any) => {
+  const handleUpdateCurrentMember = (field: keyof Member, value: string | boolean) => {
     if (!canEditCurrentTab) return;
     setLocalMembers((prev) =>
       prev.map((m) => (m.id === activeTabId ? { ...m, [field]: value } : m))
@@ -91,7 +82,14 @@ export const MemberSettingsModal: React.FC<MemberSettingsModalProps> = ({
   };
 
   const handleSave = () => {
-    onSaveMembers(localMembers, isAdmin ? pin : adminPin);
+    if (!equal(initial.current, { members, adminPin })) {
+      setPermissionAlert('Thông tin thành viên đã thay đổi. Hãy mở lại để kiểm tra.');
+      return;
+    }
+    if (!onSaveMembers(localMembers, isAdmin ? pin : adminPin)) {
+      setPermissionAlert('Chưa lưu được. Hãy kiểm tra thông báo đồng bộ.');
+      return;
+    }
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);

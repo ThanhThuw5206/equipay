@@ -3,20 +3,17 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { DebtPayment, Expense, GroupState, Member, UserAccount } from '@/types';
 import {
-  getInitialState,
-  saveState,
+  loadCopy,
+  JOURNAL,
   archiveCurrentPeriod,
   getCurrentUser,
   setCurrentUser,
   INITIAL_STATE,
-  hasPendingSync,
-  setPendingSync,
+
 } from '@/lib/storage';
-import {
-  fetchCloudState,
-  pushCloudState,
-  subscribeToCloudChanges,
-} from '@/lib/supabase';
+import { subscribeToCloudChanges } from '@/lib/supabase';
+import { equal } from '@/lib/reconcile';
+import { SyncSession, type SyncNotice } from '@/lib/sync-session';
 import { Navbar } from '@/components/Navbar';
 import { TabNavigation, AppTab } from '@/components/TabNavigation';
 import { HomeTab } from '@/components/tabs/HomeTab';
@@ -40,7 +37,9 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
   const [isLoaded, setIsLoaded] = useState(false);
   const [currentUser, setCurrentUserState] = useState<UserAccount | null>(null);
   const stateRef = useRef(INITIAL_STATE);
-  const localRevision = useRef(0);
+  const session = useRef<SyncSession | null>(null);
+  const [syncNotice, setSyncNotice] = useState<SyncNotice | null>(null);
+  const [storageError, setStorageError] = useState(false);
 
   // Active Tab state
   const [activeTab, setActiveTab] = useState<AppTab>('HOME');
@@ -85,96 +84,46 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
     return targetState;
   }, []);
 
-  const syncState = useCallback(async (newState: GroupState, revision: number) => {
-    try {
-      const result = await pushCloudState(newState);
-      if (revision !== localRevision.current) return;
-      if (result.success) {
-        setPendingSync(false);
-      } else {
-        showToast('Đã lưu trên máy; chưa đồng bộ cloud: ' + result.error);
-      }
-    } catch (err) {
-      console.warn('Cloud sync error:', err);
-      showToast('Đã lưu trên máy; sẽ thử đồng bộ lại khi có mạng.');
-    }
-  }, [showToast]);
+  const updateState = useCallback((next: GroupState) => session.current?.edit(next) ?? false, []);
+  const refreshCloud = useCallback(async () => { await session.current?.refresh(); }, []);
 
-  const updateState = useCallback((newState: GroupState) => {
-    localRevision.current += 1;
-    stateRef.current = newState;
-    setPendingSync(true);
-    setState(newState);
-    saveState(newState);
-
-    // Tự động đẩy dữ liệu lên Supabase Cloud DB ngầm
-    void syncState(newState, localRevision.current);
-  }, [syncState]);
-
-  // Load initial state and attempt Cloud Database fetch on mount
   useEffect(() => {
-    const loaded = getInitialState();
-    stateRef.current = loaded;
-    // Hydrate browser-only storage after the server-rendered loading screen.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setState(loaded);
-    const user = getCurrentUser();
-    setCurrentUserState(user);
-    if (user?.role === 'ADMIN') {
-      setIsAdminUnlocked(true);
+    const display = (next: GroupState) => {
+      stateRef.current = next;
+      setState(next);
+    };
+    try {
+      const copy = loadCopy();
+      display(copy.state);
+      const user = getCurrentUser();
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only session after SSR
+      setCurrentUserState(user);
+      if (user?.role === 'ADMIN') setIsAdminUnlocked(true);
+      session.current = new SyncSession(copy, display, setSyncNotice, ensureHashedUsers);
+      setIsLoaded(true);
+    } catch {
+      setStorageError(true);
+      return;
     }
-    setIsLoaded(true);
-
-    let disposed = false;
-
-    // Retry local changes before accepting an older cloud snapshot.
-    const refreshCloud = async () => {
-      if (hasPendingSync()) {
-        await syncState(stateRef.current, localRevision.current);
-        return;
-      }
-      const revision = localRevision.current;
-      const res = await fetchCloudState();
-      if (disposed || hasPendingSync() || revision !== localRevision.current) return;
-      const sourceState = res.state || stateRef.current;
-      const nextState = await ensureHashedUsers(sourceState);
-      if (disposed || hasPendingSync() || revision !== localRevision.current) return;
-      if (nextState.members?.length >= 4) {
-        stateRef.current = nextState;
-        setState(nextState);
-        saveState(nextState);
-        if (!res.error && (nextState !== sourceState || !res.state)) updateState(nextState);
-      }
-    };
-    void refreshCloud();
-
-    // Lắng nghe thay đổi Realtime từ Supabase (khi người khác thêm chi tiêu)
-    const unsubscribe = subscribeToCloudChanges((remoteState) => {
-      if (!disposed && !hasPendingSync() && remoteState && remoteState.members) {
-        localRevision.current += 1;
-        stateRef.current = remoteState;
-        setState(remoteState);
-        saveState(remoteState);
-        showToast('Dữ liệu vừa được cập nhật từ thiết bị khác! 🔄');
-      }
-    });
-
-    // Tự động kiểm tra và tải lại dữ liệu mới nhất khi người dùng mở lại tab hoặc có mạng
-    window.addEventListener('focus', refreshCloud);
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshCloud();
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('online', refreshCloud);
-
+    const active = session.current;
+    const refresh = () => { void active.refresh(); };
+    const visible = () => { if (document.visibilityState === 'visible') refresh(); };
+    const onStorage = (event: StorageEvent) => { if (event.key === JOURNAL) refresh(); };
+    refresh();
+    const unsubscribe = subscribeToCloudChanges(refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', visible);
     return () => {
-      disposed = true;
-      if (unsubscribe) unsubscribe();
-      window.removeEventListener('focus', refreshCloud);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('online', refreshCloud);
+      active.stop();
+      unsubscribe?.();
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', visible);
     };
-  }, [ensureHashedUsers, showToast, syncState, updateState]);
+  }, [ensureHashedUsers]);
 
   // Auth Handlers
   const handleLoginSuccess = (user: UserAccount) => {
@@ -194,8 +143,10 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
   };
 
   const handleSaveUsers = (updatedUsers: UserAccount[]) => {
-    updateState({ ...state, users: updatedUsers });
-    showToast('Đã cập nhật danh sách tài khoản!');
+    if (!equal(state.users, stateRef.current.users) ||
+        !updateState({ ...stateRef.current, users: updatedUsers })) return false;
+    showToast('Đã cập nhật danh sách tài khoản trên máy.');
+    return true;
   };
 
   // Expense Handlers
@@ -204,10 +155,14 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
     editId?: string
   ) => {
     if (editId) {
-      const updated = state.expenses.map((e) =>
+      const current = stateRef.current;
+      if (!editExpense || !equal(editExpense, current.expenses.find(e => e.id === editId))) {
+        return 'Khoản chi đã thay đổi trên máy khác. Hãy mở lại khoản chi để kiểm tra trước khi sửa.';
+      }
+      const updated = current.expenses.map((e) =>
         e.id === editId ? { ...expenseData, id: editId } : e
       );
-      updateState({ ...state, expenses: updated });
+      if (!updateState({ ...current, expenses: updated })) return 'Chưa lưu được khoản chi. Hãy kiểm tra đồng bộ.';
       showToast('Đã cập nhật khoản chi thành công! ✨');
     } else {
       const newExp: Expense = {
@@ -215,10 +170,7 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
         id: `exp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         createdBy: currentUser?.displayName || undefined,
       };
-      updateState({
-        ...state,
-        expenses: [newExp, ...state.expenses],
-      });
+      if (!updateState({ ...stateRef.current, expenses: [newExp, ...stateRef.current.expenses] })) return 'Chưa lưu được khoản chi. Hãy kiểm tra đồng bộ.';
       showToast('Đã thêm khoản chi mới! 🎉');
     }
   };
@@ -226,7 +178,10 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
   const handleDeleteExpense = (expenseId: string) => {
     if (confirm('Bạn có chắc chắn muốn xóa khoản chi này?')) {
       const filtered = state.expenses.filter((e) => e.id !== expenseId);
-      updateState({ ...state, expenses: filtered });
+      if (!updateState({
+        ...state, expenses: filtered,
+        deletedExpenseIds: [...(state.deletedExpenseIds || []), expenseId],
+      })) return;
       showToast('Đã xóa khoản chi.');
     }
   };
@@ -243,12 +198,13 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
 
   // Member Handlers
   const handleSaveMembers = (updatedMembers: Member[], newPin?: string) => {
-    updateState({
-      ...state,
+    if (!updateState({
+      ...stateRef.current,
       members: updatedMembers,
-      adminPin: newPin || state.adminPin,
-    });
-    showToast('Đã lưu thông tin 4 thành viên & Ngân hàng! 💳');
+      adminPin: newPin || stateRef.current.adminPin,
+    })) return false;
+    showToast('Đã lưu thông tin thành viên trên máy.');
+    return true;
   };
 
   const handleEditMemberClick = (member: Member) => {
@@ -263,12 +219,12 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
 
   // Settlement Finalize
   const handleArchivePeriod = (title: string) => {
-    const nextState = archiveCurrentPeriod(stateRef.current, title);
+    const nextState = archiveCurrentPeriod(stateRef.current, title, false);
     if (nextState === stateRef.current) {
       showToast('Chưa có chi tiêu hoặc thanh toán mới để chốt kỳ.');
       return;
     }
-    updateState(nextState);
+    if (!updateState(nextState)) return;
     showToast(`Đã chốt sổ "${title}" và lưu vào lịch sử! 🚀`);
     setActiveTab('HOME');
   };
@@ -280,7 +236,7 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
       showToast('Khoản nợ đã thay đổi hoặc đã trả. Vui lòng kiểm tra lại.');
       return;
     }
-    updateState(next);
+    if (!updateState(next)) return;
     showToast('Đã ghi nhận thanh toán. Khoản chi mới sẽ được tính tiếp riêng.');
   };
 
@@ -294,13 +250,13 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
     if (!confirm(`Hoàn tác ${nameOf(payment.fromMemberId)} đã trả ${nameOf(payment.toMemberId)} ${formatVND(payment.amount)}? Công nợ sẽ được tính lại.`)) return;
     const next = undoDebtPayment(stateRef.current, paymentId);
     if (next === stateRef.current) return;
-    updateState(next);
+    if (!updateState(next)) return;
     showToast('Đã hoàn tác thanh toán và cập nhật lại công nợ.');
   };
 
   // Import Backup
   const handleImportState = (imported: GroupState) => {
-    updateState(imported);
+    if (!updateState(imported)) return;
     showToast('Đã nhập dữ liệu thành công!');
   };
 
@@ -308,6 +264,7 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
   const payments = getRecordedPayments(state);
   const debts = calculateDebtsByMode(state.members, state.expenses, state.settlementMode, payments, state.carriedDebts);
 
+  if (storageError) return <p role="alert" className="p-8">Không đọc được dữ liệu trên máy. Đã dừng đồng bộ để bảo vệ sổ. Đừng xóa dữ liệu trình duyệt.</p>;
   if (!isLoaded) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-400">
@@ -357,6 +314,16 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
 
       {/* Main Container Full Width */}
       <main className="flex-1 w-full max-w-[1344px] mx-auto px-4 sm:px-8 lg:px-12 py-5 sm:py-7 space-y-6">
+        {syncNotice && (
+          <aside role="alert" className="p-4 rounded-xl bg-amber-500/10 text-amber-400 text-sm space-y-2">
+            <p>{syncNotice.message}</p>
+            <div className="flex flex-wrap gap-4 font-semibold underline">
+              <button onClick={refreshCloud}>Thử lại</button>
+              <button onClick={() => setIsSyncOpen(true)}>Sao lưu và đồng bộ</button>
+              {syncNotice.conflict && <button onClick={() => session.current?.useCloud()}>Dùng bản nhóm</button>}
+            </div>
+          </aside>
+        )}
         {view === 'history' ? (
           <SettlementHistory history={state.history} members={state.members} payments={getRecordedPayments(state, true)} onUndoPayment={handleUndoPayment} />
         ) : (
@@ -457,7 +424,7 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
         currentUser={currentUser}
       />
 
-      <AddExpenseModal
+      {isAddExpenseOpen && <AddExpenseModal
         isOpen={isAddExpenseOpen}
         onClose={() => {
           setIsAddExpenseOpen(false);
@@ -466,9 +433,9 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
         onSave={handleSaveExpense}
         members={state.members}
         editExpense={editExpense}
-      />
+      />}
 
-      <MemberSettingsModal
+      {isMembersOpen && <MemberSettingsModal
         isOpen={isMembersOpen}
         onClose={() => {
           setIsMembersOpen(false);
@@ -479,13 +446,15 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
         adminPin={state.adminPin}
         selectedMemberId={selectedMemberForEdit}
         currentUser={currentUser}
-      />
+      />}
 
       <CloudSyncModal
         isOpen={isSyncOpen}
         onClose={() => setIsSyncOpen(false)}
         state={state}
         onImportState={handleImportState}
+        onSync={refreshCloud}
+        syncNotice={syncNotice}
       />
     </div>
   );

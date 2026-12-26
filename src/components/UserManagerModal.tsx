@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Member, UserAccount, UserRole } from '@/types';
-import { X, UserPlus, Shield, User, Trash2, Key, Check, AlertCircle, Eye, EyeOff, KeyRound } from 'lucide-react';
+import { X, UserPlus, Shield, Trash2, Check, AlertCircle, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { hashPassword } from '@/lib/auth-crypto';
 
 interface UserManagerModalProps {
@@ -10,7 +10,7 @@ interface UserManagerModalProps {
   onClose: () => void;
   users: UserAccount[];
   members: Member[];
-  onSaveUsers: (updatedUsers: UserAccount[]) => void;
+  onSaveUsers: (updatedUsers: UserAccount[]) => boolean;
   currentUser: UserAccount | null;
 }
 
@@ -73,7 +73,7 @@ export const UserManagerModal: React.FC<UserManagerModalProps> = ({
     };
 
     const updated = [...users, newUser];
-    onSaveUsers(updated);
+    if (!onSaveUsers(updated)) return alert('Danh sách chưa được lưu. Kiểm tra đồng bộ và thử lại.');
 
     // Reset form
     setUsername('');
@@ -93,10 +93,10 @@ export const UserManagerModal: React.FC<UserManagerModalProps> = ({
     const updated = users.map((u) =>
       u.id === userId ? { ...u, password: hashedPassword } : u
     );
-    onSaveUsers(updated);
+    if (!onSaveUsers(updated)) return alert('Danh sách chưa được lưu. Kiểm tra đồng bộ và thử lại.');
     setEditingPasswordUserId(null);
     setNewPasswordInput('');
-    setSuccessMsg('Đã băm và lưu mật khẩu mới an toàn lên Database! 🔒');
+    setSuccessMsg('Đã lưu mật khẩu mới trên máy. 🔒');
     setTimeout(() => setSuccessMsg(''), 3000);
   };
 
@@ -111,7 +111,7 @@ export const UserManagerModal: React.FC<UserManagerModalProps> = ({
 
     if (confirm(`Bạn có chắc muốn xóa tài khoản "${targetUser.username}"?`)) {
       const updated = users.filter((u) => u.id !== userId);
-      onSaveUsers(updated);
+      if (!onSaveUsers(updated)) return alert('Danh sách chưa được lưu. Kiểm tra đồng bộ và thử lại.');
     }
   };
 
