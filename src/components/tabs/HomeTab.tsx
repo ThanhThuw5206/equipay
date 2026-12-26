@@ -4,17 +4,12 @@ import React from 'react';
 import { CarriedDebt, RecordedPayment, Expense, Member, UserAccount } from '@/types';
 import { calculateBalances, calculateDebtsByMode, formatVND } from '@/lib/settlement-algorithm';
 import { CATEGORIES_CONFIG } from '@/lib/constants';
-import {
-  PlusCircle,
-  QrCode,
-  TrendingUp,
-  CreditCard,
-  ArrowRight,
-  Sparkles,
-  Receipt,
-  Scale,
-  CheckCircle2,
-} from 'lucide-react';
+import { Plus, QrCode, ArrowUpRight, Receipt, Scale, Users, Wallet, Coffee, Utensils, ShoppingBag, Car, Bed, Ticket, Zap } from 'lucide-react';
+
+const categoryIcons = {
+  FOOD: Utensils, DRINK: Coffee, SHOPPING: ShoppingBag, TRANSPORT: Car,
+  ACCOMMODATION: Bed, ENTERTAINMENT: Ticket, UTILITIES: Zap, OTHER: Receipt,
+};
 
 interface HomeTabProps {
   members: Member[];
@@ -43,208 +38,111 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const balances = calculateBalances(members, expenses, payments, carriedDebts);
 
-  // User's specific debt status
-  const currentMemberId = currentUser?.memberId;
-  const myDebtsToPay = debts.filter((d) => d.fromMemberId === currentMemberId);
-  const myDebtsToReceive = debts.filter((d) => d.toMemberId === currentMemberId);
+  const myTransfers = debts.filter(d => currentUser?.memberId &&
+    (d.fromMemberId === currentUser.memberId || d.toMemberId === currentUser.memberId));
+  const panel = 'rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-6 shadow-sm min-w-0';
+  const link = 'flex items-center gap-1 text-sm font-semibold text-emerald-400 hover:underline min-h-11';
 
   return (
-    <div className="space-y-4 animate-fadeIn">
-      {/* Welcome Banner */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-900 border border-emerald-500/30 text-slate-100 relative overflow-hidden shadow-xl">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-emerald-500/10 to-transparent pointer-events-none"></div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-xl">👋</span>
-              <h2 className="text-lg sm:text-xl font-black text-slate-100">
-                Xin chào, {currentUser?.displayName || 'Thành viên'}!
-              </h2>
-            </div>
-            <p className="text-xs text-slate-400 max-w-md">
-              Kỳ hiện tại có <strong className="text-emerald-400">{expenses.length} khoản chi</strong> với tổng số tiền <strong className="text-emerald-400">{formatVND(totalSpend)}</strong>.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={onOpenAddExpense}
-              className="py-3 px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-emerald-500/25 transition active:scale-95"
-            >
-              <PlusCircle className="w-4 h-4 text-slate-950" />
-              <span>+ Thêm Chi Tiêu Mới</span>
-            </button>
-          </div>
-        </div>
+    <div className="space-y-5 animate-fadeIn">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl sm:text-2xl font-semibold tracking-tight break-words min-w-0">
+          Xin chào, {currentUser?.displayName || 'thành viên'}
+        </h2>
+        <button onClick={onOpenAddExpense} className="flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold primary-action hover:brightness-110 transition">
+          <Plus size={18} /> Thêm khoản chi
+        </button>
       </div>
 
-      {/* Quick Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div
-          onClick={() => onNavigateToTab('OVERVIEW')}
-          className="bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-2xl p-4 flex items-center justify-between cursor-pointer group transition"
-        >
-          <div>
-            <p className="text-xs font-medium text-slate-400">Tổng chi cả nhóm</p>
-            <p className="text-xl font-black text-emerald-400 mt-0.5">
-              {formatVND(totalSpend)}
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5 group-hover:text-emerald-400 transition flex items-center gap-1">
-              <span>Xem tổng quan</span>
-              <ArrowRight className="w-3 h-3" />
-            </p>
+      <div className="grid gap-4 lg:grid-cols-[1.55fr_1fr]">
+        <section className="balance-card relative overflow-hidden rounded-3xl text-white p-6 sm:p-8 min-w-0">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-[#b6f6e1]"><Wallet size={18} /> Tổng chi kỳ này</h3>
+          <p className="mt-3 text-3xl sm:text-5xl font-semibold tracking-tight break-words">{formatVND(totalSpend)}</p>
+          <div className="relative flex flex-wrap items-center gap-x-5 gap-y-1 mt-6 text-sm">
+            <span>{expenses.length} khoản chi</span>
+            <span className="text-[#d1f5ee]">Trung bình {formatVND(avgPerPerson)}/người</span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-            <TrendingUp className="w-5 h-5" />
-          </div>
-        </div>
+        </section>
 
-        <div
-          onClick={() => onNavigateToTab('DEBTS')}
-          className="bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-2xl p-4 flex items-center justify-between cursor-pointer group transition"
-        >
-          <div>
-            <p className="text-xs font-medium text-slate-400">Lệnh chuyển tiền</p>
-            <p className="text-xl font-black text-amber-400 mt-0.5">
-              {debts.length} giao dịch
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5 group-hover:text-amber-400 transition flex items-center gap-1">
-              <span>Xem công nợ 1-1</span>
-              <ArrowRight className="w-3 h-3" />
-            </p>
+        <section className={panel + ' flex flex-col justify-between gap-4'}>
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold flex items-center gap-2"><Scale size={19} className="text-amber-400" /> Công nợ nhóm</h3>
+            <button onClick={() => onNavigateToTab('DEBTS')} className={link}>Chi tiết <ArrowUpRight size={16} /></button>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
-            <Scale className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div
-          onClick={() => onNavigateToTab('PAYMENT')}
-          className="bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-2xl p-4 flex items-center justify-between cursor-pointer group transition"
-        >
-          <div>
-            <p className="text-xs font-medium text-slate-400">Thanh toán VietQR</p>
-            <p className="text-base font-bold text-slate-200 mt-0.5">
-              Quét mã tức thì
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5 group-hover:text-teal-400 transition flex items-center gap-1">
-              <span>Mở cổng QR</span>
-              <ArrowRight className="w-3 h-3" />
-            </p>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-400 flex items-center justify-center">
-            <QrCode className="w-5 h-5" />
-          </div>
-        </div>
+          <p className="text-sm text-slate-400">{debts.length ? `${debts.length} giao dịch cần thanh toán` : 'Nhóm đã cân bằng công nợ'}</p>
+          <button onClick={() => onNavigateToTab('PAYMENT')} className="flex gap-2 items-center justify-center bg-emerald-500/10 text-emerald-400 font-semibold text-sm rounded-xl min-h-11 hover:bg-emerald-500/20 transition">
+            <QrCode size={18} /> Thanh toán VietQR
+          </button>
+        </section>
       </div>
 
-      {/* Personalized Action Box for Logged in Member */}
-      {currentMemberId && (myDebtsToPay.length > 0 || myDebtsToReceive.length > 0) && (
-        <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2.5">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <span>🎯</span>
-            <span>Nhiệm vụ thanh toán của bạn:</span>
-          </h3>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {/* Need to pay */}
-            {myDebtsToPay.map((d) => {
-              const toMem = memberMap.get(d.toMemberId);
-              return (
-                <div
-                  key={d.id}
-                  onClick={() => onNavigateToTab('PAYMENT')}
-                  className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-between cursor-pointer hover:bg-rose-500/15 transition"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">{toMem?.avatar}</span>
-                    <div>
-                      <p className="text-xs font-bold text-slate-200">
-                        Cần trả cho {toMem?.name}
-                      </p>
-                      <p className="text-[10px] text-rose-400">Bấm để quét mã VietQR</p>
-                    </div>
-                  </div>
-                  <span className="text-sm font-black text-rose-400 font-mono">
-                    {formatVND(d.amount)}
-                  </span>
-                </div>
-              );
-            })}
-
-            {/* Need to receive */}
-            {myDebtsToReceive.map((d) => {
-              const fromMem = memberMap.get(d.fromMemberId);
-              return (
-                <div
-                  key={d.id}
-                  onClick={() => onNavigateToTab('PAYMENT')}
-                  className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between cursor-pointer hover:bg-emerald-500/15 transition"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">{fromMem?.avatar}</span>
-                    <div>
-                      <p className="text-xs font-bold text-slate-200">
-                        {fromMem?.name} cần trả bạn
-                      </p>
-                      <p className="text-[10px] text-emerald-400">Nhận qua STK của bạn</p>
-                    </div>
-                  </div>
-                  <span className="text-sm font-black text-emerald-400 font-mono">
-                    +{formatVND(d.amount)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      {myTransfers.length > 0 && (
+        <section className={panel}>
+          <h3 className="font-semibold mb-3">Thanh toán của bạn</h3>
+          {myTransfers.map(d => {
+            const pay = d.fromMemberId === currentUser?.memberId;
+            const other = memberMap.get(pay ? d.toMemberId : d.fromMemberId);
+            return (
+              <button key={d.id} onClick={() => onNavigateToTab('PAYMENT')} className="flex w-full gap-3 items-center justify-between text-sm min-h-12 hover:bg-slate-800/50 rounded-lg px-2">
+                <span>{pay ? 'Cần trả cho' : 'Sẽ nhận từ'} {other?.name}</span>
+                <strong className={pay ? 'text-rose-400' : 'text-emerald-400'}>{formatVND(d.amount)}</strong>
+              </button>
+            );
+          })}
+        </section>
       )}
 
-      {/* Recent Activity List Preview */}
-      <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-4 sm:p-5 text-slate-100">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <Receipt className="w-4 h-4 text-emerald-400" />
-            <span>Khoản chi gần đây</span>
-          </h3>
-          <button
-            onClick={() => onNavigateToTab('EXPENSES')}
-            className="text-xs text-emerald-400 hover:underline font-semibold flex items-center gap-0.5"
-          >
-            <span>Xem tất cả ({expenses.length})</span>
-            <ArrowRight className="w-3 h-3" />
-          </button>
-        </div>
-
-        <div className="divide-y divide-slate-800/60 mt-2">
-          {expenses.length === 0 ? (
-            <div className="py-8 text-center text-slate-500 text-xs">
-              Chưa có khoản chi nào. Bấm nút <strong>&quot;+ Thêm Chi Tiêu Mới&quot;</strong> để bắt đầu!
+      <div className="grid gap-4 lg:grid-cols-[1.55fr_1fr]">
+        <section className={panel}>
+          <div className="flex flex-wrap items-center justify-between mb-2">
+            <h3 className="flex items-center gap-2 font-semibold"><Receipt size={19} className="text-emerald-400" /> Khoản chi gần đây</h3>
+            <button onClick={() => onNavigateToTab('EXPENSES')} className={link}>Xem tất cả <ArrowUpRight size={16} /></button>
+          </div>
+          {!expenses.length && (
+            <div className="py-10 flex items-center flex-col text-sm text-slate-400">
+              <Receipt size={32} className="mb-4" />
+              Kỳ này chưa có khoản chi
+              <button className={link} onClick={onOpenAddExpense}>Thêm khoản đầu tiên</button>
             </div>
-          ) : (
-            expenses.slice(0, 3).map((exp) => {
-              const payer = memberMap.get(exp.payerId);
-              const catConfig = CATEGORIES_CONFIG[exp.category] || CATEGORIES_CONFIG.OTHER;
-              return (
-                <div key={exp.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-lg">{catConfig.icon}</span>
-                    <div className="min-w-0">
-                      <p className="font-bold text-slate-200 truncate">{exp.title}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {payer?.name} chi • {new Date(exp.date).toLocaleDateString('vi-VN')}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-black text-emerald-400 font-mono shrink-0">
-                    {formatVND(exp.amount)}
-                  </span>
-                </div>
-              );
-            })
           )}
-        </div>
+          <ul className="divide-y divide-slate-800">
+            {expenses.slice(0, 5).map(exp => {
+              const Icon = categoryIcons[exp.category] || Receipt;
+              const category = CATEGORIES_CONFIG[exp.category] || CATEGORIES_CONFIG.OTHER;
+              return (
+                <li key={exp.id} className="flex gap-3 items-center py-3 text-sm">
+                  <span className={`rounded-xl size-10 shrink-0 grid place-items-center ${category.bg} ${category.color}`}><Icon size={19} /></span>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold truncate">{exp.title}</p>
+                    <p className="text-xs text-slate-400 truncate">{memberMap.get(exp.payerId)?.name} · {new Date(exp.date).toLocaleDateString('vi-VN')}</p>
+                  </div>
+                  <strong className="font-semibold">{formatVND(exp.amount)}</strong>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <section className={panel}>
+          <div className="flex flex-wrap items-center justify-between mb-2">
+            <h3 className="flex items-center gap-2 font-semibold"><Users size={19} className="text-emerald-400" /> Số dư thành viên</h3>
+            <button className={link} onClick={() => onNavigateToTab('OVERVIEW')}>Tổng quan <ArrowUpRight size={16} /></button>
+          </div>
+          <ul className="divide-y divide-slate-800">
+            {members.map(member => {
+              const net = balances[member.id].netBalance;
+              return (
+                <li key={member.id} className="flex items-center gap-3 py-3 text-sm">
+                  <span className="grid place-items-center size-10 rounded-full bg-slate-950 text-xl shrink-0">{member.avatar}</span>
+                  <span className="truncate flex-1 font-medium">{member.name}</span>
+                  <div className="text-right">
+                    <p className={`font-semibold ${net > 0 ? 'text-emerald-400' : net < 0 ? 'text-rose-400' : 'text-slate-400'}`}>{formatVND(Math.abs(net))}</p>
+                    <p className="text-xs text-slate-400">{net > 0 ? 'Được nhận' : net < 0 ? 'Cần trả' : 'Cân bằng'}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       </div>
     </div>
   );

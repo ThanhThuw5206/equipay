@@ -23,7 +23,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
     { id: 'OVERVIEW', label: 'Tổng quan', icon: <BarChart3 className="w-4 h-4" /> },
     {
       id: 'EXPENSES',
-      label: 'Chi tiết',
+      label: 'Khoản chi',
       icon: <Receipt className="w-4 h-4" />,
       badge: expenseCount,
     },
@@ -35,36 +35,37 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
     },
     {
       id: 'PAYMENT',
-      label: 'Thanh toán QR',
+      label: 'VietQR',
       icon: <QrCode className="w-4 h-4" />,
     },
   ];
 
   return (
-    <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-1.5 backdrop-blur-md shadow-lg">
+    <nav aria-label="Điều hướng chính" className="app-tabs fixed inset-x-0 bottom-0 z-30 sm:static bg-slate-900 border border-slate-800 sm:rounded-2xl p-1.5 shadow-sm">
       <div className="grid grid-cols-5 gap-1">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
-              onClick={() => onTabChange(tab.id)}
-              className={`py-2 px-1 sm:px-3 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-xs font-bold transition relative ${
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => { onTabChange(tab.id); window.scrollTo(0, 0); }}
+              className={`min-w-0 min-h-11 py-2 px-0 sm:px-2 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-xs font-bold transition relative ${
                 isActive
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                  ? 'bg-emerald-500/15 text-emerald-400'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
-              <span className={isActive ? 'text-slate-950' : 'text-emerald-400'}>
+              <span className={isActive ? 'text-emerald-400' : 'text-slate-400'}>
                 {tab.icon}
               </span>
-              <span className="truncate text-[10px] sm:text-xs">{tab.label}</span>
+              <span className="text-[10px] sm:text-xs lg:text-sm">{tab.label}</span>
 
               {tab.badge !== undefined && tab.badge > 0 && (
                 <span
-                  className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold leading-tight ${
+                  className={`max-sm:absolute max-sm:top-0 max-sm:right-0 text-[10px] px-1.5 py-0.2 rounded-full font-bold leading-tight ${
                     isActive
-                      ? 'bg-slate-950 text-emerald-300'
+                      ? 'bg-emerald-500 text-slate-950'
                       : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                   }`}
                 >
@@ -75,6 +76,6 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
           );
         })}
       </div>
-    </div>
+    </nav>
   );
 };

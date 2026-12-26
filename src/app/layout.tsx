@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/ibm-plex-sans";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,7 +14,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="vi" className="dark h-full antialiased">
+    <html lang="vi" className="h-full antialiased" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: `
+          (() => {
+            let theme;
+            try { theme = localStorage.getItem('equipay-theme'); } catch {}
+            document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
+              ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          })();
+        ` }} />
+      </head>
       <body className="min-h-full bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-slate-950">
         {children}
       </body>

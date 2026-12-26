@@ -1,9 +1,13 @@
 'use client';
 
+import { ThemeToggle } from './ThemeToggle';
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { GroupState, UserAccount } from '@/types';
 import {
+  Menu,
+  X,
   Users,
   History,
   ShieldCheck,
@@ -40,6 +44,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isAdminUnlocked,
   setIsAdminUnlocked,
 }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [tempTitle, setTempTitle] = useState(state.groupName);
   const [showPinModal, setShowPinModal] = useState(false);
@@ -77,10 +82,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 text-white">
-        <div className="w-full max-w-[1700px] mx-auto px-4 sm:px-8 lg:px-12 py-3 sm:py-4 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 text-slate-100">
+        <div className="w-full max-w-[1344px] mx-auto px-4 sm:px-8 lg:px-12 py-2.5 flex flex-wrap items-center justify-between gap-2">
           {/* Logo & Group Name */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl overflow-hidden shadow-lg shadow-emerald-500/20 shrink-0 border border-emerald-500/30 bg-slate-900">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -100,33 +105,35 @@ export const Navbar: React.FC<NavbarProps> = ({
                     onKeyDown={(e) => e.key === 'Enter' && handleSaveTitle()}
                     onBlur={handleSaveTitle}
                     autoFocus
-                    className="bg-slate-800 border border-slate-700 text-white text-xs sm:text-sm font-bold rounded px-2 py-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full bg-slate-800 border border-slate-700 text-slate-100 text-xs sm:text-sm font-bold rounded px-2 py-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
               ) : (
-                <div
-                  className="flex items-center gap-1.5 group cursor-pointer"
-                  onClick={() => setIsEditingTitle(true)}
-                >
-                  <h1 className="font-bold text-xs sm:text-base truncate text-slate-100 group-hover:text-emerald-400 transition">
+                <h1 className="font-semibold text-base truncate">
+                  <button type="button" title="Đổi tên nhóm" className="truncate max-w-full block hover:text-emerald-400 transition"
+                    onClick={() => setIsEditingTitle(true)}>
                     {state.groupName}
-                  </h1>
-                  <span className="text-[10px] text-slate-400 hidden sm:inline">✏️</span>
-                </div>
+                  </button>
+                </h1>
               )}
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  4 Thành viên
+                  {state.members.length} thành viên
                 </span>
-                <span>•</span>
-                <span>VietQR Napas 247</span>
+                <span className="hidden sm:inline">· EquiPay</span>
               </div>
             </div>
           </div>
 
-          {/* Action Buttons & Auth */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <ThemeToggle />
+          <button type="button" className="sm:hidden size-11 grid place-items-center border border-slate-800 rounded-xl"
+            aria-label="Menu nhóm" aria-controls="account-actions" aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}>
+            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+          <div id="account-actions" onClick={() => setMenuOpen(false)}
+            className={`account-actions ${menuOpen ? 'flex' : 'hidden'} sm:flex items-center justify-between gap-1 sm:gap-2 w-full sm:w-auto`}>
             {/* User Account / Login Button */}
             {currentUser ? (
               <div className="flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded-xl p-1">
@@ -183,12 +190,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               {isAdmin ? (
                 <>
                   <Users className="w-3.5 h-3.5 text-blue-400" />
-                  <span className="hidden sm:inline">4 Thành viên</span>
+                  <span className="hidden lg:inline">Thành viên</span>
                 </>
               ) : (
                 <>
                   <User className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="hidden sm:inline">Hồ sơ của tôi</span>
+                  <span className="hidden lg:inline">Hồ sơ của tôi</span>
                 </>
               )}
             </button>
