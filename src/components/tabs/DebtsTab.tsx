@@ -199,7 +199,7 @@ export const DebtsTab: React.FC<DebtsTabProps> = ({
               {filterMemberId === 'MY_DEBTS'
                 ? 'Bạn đã thanh toán hết hoặc các thành viên khác đang nợ tiền bạn.'
                 : expenses.length === 0
-                ? 'Hãy vào tab "Trang chủ" hoặc "Chi tiết" để thêm khoản chi đầu tiên.'
+                ? 'Hãy vào tab "Trang chủ" hoặc "Khoản chi" để thêm khoản chi đầu tiên.'
                 : 'Tất cả các thành viên đang ở trạng thái cân bằng chi tiêu.'}
             </p>
             {filterMemberId === 'MY_DEBTS' && debts.length > 0 && (

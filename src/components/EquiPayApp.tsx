@@ -356,7 +356,7 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
       />
 
       {/* Main Container Full Width */}
-      <main className="flex-1 w-full max-w-[1700px] mx-auto px-4 sm:px-8 lg:px-12 py-5 sm:py-7 space-y-6">
+      <main className="flex-1 w-full max-w-[1344px] mx-auto px-4 sm:px-8 lg:px-12 py-5 sm:py-7 space-y-6">
         {view === 'history' ? (
           <SettlementHistory history={state.history} members={state.members} payments={getRecordedPayments(state, true)} onUndoPayment={handleUndoPayment} />
         ) : (
@@ -441,9 +441,9 @@ export default function EquiPayApp({ view = 'dashboard' }: { view?: 'dashboard' 
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-900 bg-slate-950/80 py-4 text-center text-xs text-slate-500">
+      <footer className="border-t border-slate-900 bg-slate-950/80 pt-4 pb-24 sm:pb-4 text-center text-xs text-slate-500">
         <p>
-          💎 EquiPay • Quản Lý &amp; Kết Toán Chi Tiêu Nhóm 4 Người • VietQR Napas 247
+          EquiPay · Chi tiêu nhóm &amp; thanh toán VietQR
         </p>
       </footer>
 
