@@ -440,3 +440,24 @@ test('close-period button previews totals and only archives after explicit confi
   state.expenses = [];
   assert.equal(button(render(), 'Chốt sổ &').props.disabled, true);
 });
+
+test('Wrapped groups by Vietnam closing month and compares consecutive months only', () => {
+  const { monthOf, previousMonth, buildWrapped } = fixture().load('src/lib/wrapped.ts');
+  assert.equal(monthOf({ settledAt: '2026-12-31T17:00:00Z' }), '01/2027');
+  assert.equal(previousMonth('01/2027'), '12/2026');
+  assert.equal(previousMonth('11/2026'), '10/2026');
+  const members = [{ id: 'a', name: 'An' }, { id: 'b', name: 'Bình' }];
+  const expense = { payerId: 'a', category: 'LAUNDRY', amount: 50000, beneficiaryIds: ['a', 'b'] };
+  const p = { expenses: [expense], members, payments: [{ amount: 80000 }], carriedDebts: [{ amount: 99999 }] };
+  const old = { expenses: [{ ...expense, amount: 30000, category: 'FOOD', payerId: 'b' }] };
+  const stats = buildWrapped([p, old], members, [p]);
+  assert.equal(stats.total, 80000);
+  assert.equal(stats.count, 2);
+  assert.equal(stats.change, 'Tăng 60% so với tháng trước');
+  assert.equal(stats.awards[0].name, 'An');
+  assert.equal(stats.awards[1].name, 'An · Bình');
+  assert.equal(stats.awards[2].name, 'Giặt sấy');
+  assert.equal(buildWrapped([p], [{ id: 'a', name: 'New' }]).awards[0].name, 'An');
+  assert.equal(buildWrapped([p], [], [{ expenses: [] }]).change, null);
+  assert.equal(buildWrapped([{ ...p, expenses: [] }], members), null);
+});

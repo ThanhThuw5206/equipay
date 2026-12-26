@@ -1,9 +1,11 @@
 'use client';
 
 import { PaymentHistory } from '@/components/PaymentHistory';
+import { WrappedDialog } from '@/components/WrappedDialog';
+import { monthOf, previousMonth } from '@/lib/wrapped';
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, CalendarDays, History, ChevronDown } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, History, ChevronDown, Trophy } from 'lucide-react';
 import { Member, SettlementPeriod, RecordedPayment } from '@/types';
 import { formatVND } from '@/lib/settlement-algorithm';
 
@@ -13,14 +15,8 @@ function formatDate(value: string) {
   return Number.isNaN(date.getTime()) ? 'Chưa có ngày' : date.toLocaleDateString('vi-VN', dateOptions);
 }
 
-function monthOf(period: SettlementPeriod) {
-  const date = new Date(period.settledAt || period.endDate);
-  if (Number.isNaN(date.getTime())) return 'Chưa xác định tháng';
-  const parts = new Intl.DateTimeFormat('vi-VN', { ...dateOptions, month: '2-digit', year: 'numeric' }).formatToParts(date);
-  return `${parts.find((part) => part.type === 'month')?.value}/${parts.find((part) => part.type === 'year')?.value}`;
-}
-
 export function SettlementHistory({ history, members, payments = [], onUndoPayment }: { history: SettlementPeriod[]; members: Member[]; payments?: RecordedPayment[]; onUndoPayment?: (id: string) => void }) {
+  const [wrapped, setWrapped] = useState<{ title: string; periods: SettlementPeriod[]; previous?: SettlementPeriod[] } | null>(null);
   const [selectedMonth, setSelectedMonth] = useState('ALL');
   const sorted = [...history].sort((a, b) =>
     (Date.parse(b.settledAt || b.endDate) || 0) - (Date.parse(a.settledAt || a.endDate) || 0)
@@ -64,6 +60,7 @@ export function SettlementHistory({ history, members, payments = [], onUndoPayme
         </div>
       </div>
 
+      {wrapped && <WrappedDialog {...wrapped} members={members} onClose={() => setWrapped(null)} />}
       <PaymentHistory payments={payments} members={members} onUndoPayment={onUndoPayment} />
       <p className="text-xs text-slate-500">Các kỳ đã chốt bên dưới chỉ dùng để xem lại. Hoàn tác đã trả áp dụng cho kỳ hiện tại.</p>
 
@@ -75,7 +72,17 @@ export function SettlementHistory({ history, members, payments = [], onUndoPayme
         </div>
       ) : months.filter((month) => selectedMonth === 'ALL' || month === selectedMonth).map((month) => (
         <section key={month} className="space-y-3" aria-label={`Tháng ${month}`}>
-          <h2 className="text-base font-bold flex items-center gap-2"><CalendarDays className="w-4 h-4 text-purple-400" /> Tháng {month}</h2>
+          <div className="flex flex-wrap gap-2 items-center justify-between">
+            <h2 className="text-base font-bold flex items-center gap-2"><CalendarDays className="w-4 h-4 text-purple-400" /> Tháng {month}</h2>
+            <button className="primary-action flex items-center gap-2 min-h-11 px-4 rounded-xl text-sm font-semibold"
+              onClick={() => setWrapped({
+                title: `Tháng chốt sổ · ${month}`,
+                periods: sorted.filter(p => monthOf(p) === month),
+                previous: sorted.filter(p => monthOf(p) === previousMonth(month)),
+              })}>
+              <Trophy size={17} /> EquiPay Wrapped
+            </button>
+          </div>
           {visible.filter((period) => monthOf(period) === month).map((period) => {
             const memberMap = new Map((period.members || members).map((member) => [member.id, member.name]));
             const nameOf = (id: string) => memberMap.get(id) || 'Thành viên cũ';
@@ -93,6 +100,10 @@ export function SettlementHistory({ history, members, payments = [], onUndoPayme
                   </div>
                 </summary>
                 <div className="border-t border-slate-800 p-4 sm:p-5 grid lg:grid-cols-2 gap-6">
+                  <button className="lg:col-span-2 w-fit flex items-center gap-2 min-h-11 px-4 rounded-xl text-sm font-semibold bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                    onClick={() => setWrapped({ title: period.title, periods: [period] })}>
+                    <Trophy size={17} /> Wrapped kỳ này
+                  </button>
                   <div>
                     <h4 className="font-bold text-sm mb-3">Các khoản chi ({period.expenses.length})</h4>
                     {period.expenses.length === 0 && <p className="text-sm text-slate-500">Kỳ này không có khoản chi.</p>}

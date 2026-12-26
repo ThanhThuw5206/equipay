@@ -227,7 +227,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
               Danh mục
             </label>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {(Object.keys(CATEGORIES_CONFIG) as ExpenseCategory[]).map((cat) => {
                 const conf = CATEGORIES_CONFIG[cat];
                 const isSelected = category === cat;
@@ -235,6 +235,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
                   <button
                     type="button"
                     key={cat}
+                    aria-pressed={isSelected}
                     onClick={() => setCategory(cat)}
                     className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition text-xs ${
                       isSelected
