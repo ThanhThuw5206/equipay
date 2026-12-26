@@ -90,5 +90,6 @@ export const CATEGORIES_CONFIG: Record<
   ACCOMMODATION: { label: 'Khách sạn / Nhà', icon: '🏨', color: 'text-indigo-500', bg: 'bg-indigo-500/10' },
   ENTERTAINMENT: { label: 'Giải trí & Vui chơi', icon: '🎮', color: 'text-purple-500', bg: 'bg-purple-500/10' },
   UTILITIES: { label: 'Điện nước / Wifi', icon: '⚡', color: 'text-yellow-500', bg: 'bg-yellow-500/10' },
+  LAUNDRY: { label: 'Giặt sấy', icon: '🧺', color: 'text-teal-400', bg: 'bg-teal-500/10' },
   OTHER: { label: 'Khoản chi khác', icon: '📌', color: 'text-gray-500', bg: 'bg-gray-500/10' },
 };

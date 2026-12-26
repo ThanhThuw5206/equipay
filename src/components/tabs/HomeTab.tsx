@@ -4,11 +4,11 @@ import React from 'react';
 import { CarriedDebt, RecordedPayment, Expense, Member, UserAccount } from '@/types';
 import { calculateBalances, calculateDebtsByMode, formatVND } from '@/lib/settlement-algorithm';
 import { CATEGORIES_CONFIG } from '@/lib/constants';
-import { Plus, QrCode, ArrowUpRight, Receipt, Scale, Users, Wallet, Coffee, Utensils, ShoppingBag, Car, Bed, Ticket, Zap } from 'lucide-react';
+import { Plus, QrCode, ArrowUpRight, Receipt, Scale, Users, Wallet, Coffee, Utensils, ShoppingBag, Car, Bed, Ticket, Zap, WashingMachine } from 'lucide-react';
 
 const categoryIcons = {
   FOOD: Utensils, DRINK: Coffee, SHOPPING: ShoppingBag, TRANSPORT: Car,
-  ACCOMMODATION: Bed, ENTERTAINMENT: Ticket, UTILITIES: Zap, OTHER: Receipt,
+  ACCOMMODATION: Bed, ENTERTAINMENT: Ticket, UTILITIES: Zap, LAUNDRY: WashingMachine, OTHER: Receipt,
 };
 
 interface HomeTabProps {

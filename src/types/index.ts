@@ -39,6 +39,7 @@ export type ExpenseCategory =
   | 'ACCOMMODATION' 
   | 'ENTERTAINMENT' 
   | 'UTILITIES' 
+  | 'LAUNDRY'
   | 'OTHER';
 
 export interface Expense {
