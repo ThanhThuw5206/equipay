@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useRef, useState, useEffect } from 'react';
+import { BACKUP } from '@/lib/storage';
+import type { SyncNotice } from '@/lib/sync-session';
 import { GroupState } from '@/types';
 import {
   getSupabaseConfig,
   saveSupabaseConfig,
   getSupabaseClient,
-  pushCloudState,
-  fetchCloudState,
 } from '@/lib/supabase';
 import {
   X,
@@ -22,8 +22,6 @@ import {
   Globe,
   Wifi,
   WifiOff,
-  Share2,
-  ExternalLink,
   Smartphone,
 } from 'lucide-react';
 
@@ -32,13 +30,15 @@ interface CloudSyncModalProps {
   onClose: () => void;
   state: GroupState;
   onImportState: (importedState: GroupState) => void;
+  onSync: () => Promise<void>;
+  syncNotice: SyncNotice | null;
 }
 
 export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   isOpen,
   onClose,
   state,
-  onImportState,
+  onImportState, onSync, syncNotice,
 }) => {
   const [url, setUrl] = useState('');
   const [anonKey, setAnonKey] = useState('');
@@ -52,6 +52,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       const config = getSupabaseConfig();
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset from saved settings on open
       setUrl(config.url);
       setAnonKey(config.anonKey);
       setIsConnected(Boolean(getSupabaseClient()));
@@ -78,50 +79,16 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       return;
     }
 
-    try {
-      const result = await pushCloudState(state);
-      if (result.success) {
-        setIsConnected(true);
-        setStatusMsg({
-          type: 'success',
-          text: `Kết nối Supabase & Đã lưu ${state.expenses.length} khoản chi lên Cloud thành công! 🟢`,
-        });
-      } else {
-        setIsConnected(false);
-        setStatusMsg({
-          type: 'error',
-          text: `Lỗi ghi Supabase: ${result.error || 'Vui lòng chạy lại file supabase_schema.sql trên Supabase SQL Editor!'}`,
-        });
-      }
-    } catch (err: any) {
-      setIsConnected(false);
-      setStatusMsg({ type: 'error', text: `Lỗi kết nối: ${err.message || err}` });
-    } finally {
-      setIsTesting(false);
-    }
+    await handleSync();
   };
 
-  const handlePullFromCloud = async () => {
+  const handleSync = async () => {
     setIsTesting(true);
     setStatusMsg(null);
-
     try {
-      const result = await fetchCloudState();
-      if (result.state && result.state.members) {
-        onImportState(result.state);
-        setIsConnected(true);
-        setStatusMsg({
-          type: 'success',
-          text: `Đã tải ${result.state.expenses.length} khoản chi từ Supabase về máy thành công! 🎉`,
-        });
-      } else {
-        setStatusMsg({
-          type: 'error',
-          text: `Chưa thể tải dữ liệu: ${result.error || 'Chưa có dữ liệu nào trên Supabase!'}`,
-        });
-      }
-    } catch (err: any) {
-      setStatusMsg({ type: 'error', text: `Lỗi: ${err.message || err}` });
+      await onSync();
+      setIsConnected(Boolean(getSupabaseClient()));
+      setStatusMsg({ type: 'success', text: 'Đã kiểm tra đồng bộ sổ nhóm.' });
     } finally {
       setIsTesting(false);
     }
@@ -139,11 +106,11 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     setTimeout(() => setCopiedMagicLink(false), 2500);
   };
 
-  const handleExportBackup = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(state, null, 2));
+  const exportCopy = (json: string, prefix: string) => {
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(json);
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `EquiPay_Backup_${new Date().toISOString().split('T')[0]}.json`);
+    downloadAnchor.setAttribute('download', `${prefix}_${new Date().toISOString().split('T')[0]}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -157,9 +124,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
-        if (parsed.members && parsed.expenses) {
+        if (Array.isArray(parsed.members) && Array.isArray(parsed.expenses) && Array.isArray(parsed.history) && Array.isArray(parsed.users)) {
+          if (!confirm('Nhập bản sao sẽ thay thế sổ đang mở và đồng bộ thay đổi cho cả nhóm. Tiếp tục?')) return;
           onImportState(parsed);
-          alert('Khôi phục dữ liệu sao lưu thành công!');
           onClose();
         } else {
           alert('Tệp sao lưu không đúng định dạng!');
@@ -196,7 +163,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
         </div>
 
         {/* Status Message */}
-        {statusMsg && (
+        {syncNotice && <p role="alert" className="mt-3 text-amber-400 text-sm">{syncNotice.message}</p>}
+        {statusMsg && (!syncNotice || statusMsg.type === 'error') && (
           <div
             className={`mt-3 p-3 rounded-xl text-xs flex items-center gap-2 ${
               statusMsg.type === 'success'
@@ -276,17 +244,17 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                 className="py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition shadow disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-                <span>Lưu &amp; Đẩy dữ liệu</span>
+                <span>Lưu &amp; đồng bộ</span>
               </button>
 
               <button
                 type="button"
-                onClick={handlePullFromCloud}
+                onClick={handleSync}
                 disabled={isTesting}
                 className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5 text-teal-400" />
-                <span>Tải dữ liệu về máy</span>
+                <span>Kiểm tra đồng bộ</span>
               </button>
             </div>
 
@@ -344,7 +312,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
-                onClick={handleExportBackup}
+                onClick={() => exportCopy(JSON.stringify(state, null, 2), 'EquiPay_Backup')}
                 className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition"
               >
                 <Download className="w-3.5 h-3.5 text-teal-400" />
@@ -367,6 +335,11 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                 className="hidden"
               />
             </div>
+            <button className="text-xs text-emerald-400 underline py-2" onClick={() => {
+              const saved = localStorage.getItem(BACKUP);
+              if (saved) exportCopy(saved, 'EquiPay_BeforeSync');
+              else alert('Chưa có bản lưu trước khi đồng bộ.');
+            }}>Tải bản trước lần thay thế gần nhất</button>
           </div>
         </div>
 

@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Expense, ExpenseCategory, Member } from '@/types';
 import { CATEGORIES_CONFIG } from '@/lib/constants';
 import { formatVND } from '@/lib/settlement-algorithm';
-import { X, Check, DollarSign, Tag, Users, Calendar, AlertCircle } from 'lucide-react';
+import { X, Check, AlertCircle } from 'lucide-react';
 
 interface AddExpenseModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (expense: Omit<Expense, 'id'>, editId?: string) => void;
+  onSave: (expense: Omit<Expense, 'id'>, editId?: string) => string | undefined;
   members: Member[];
   editExpense?: Expense | null;
 }
@@ -34,39 +34,18 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
   members,
   editExpense,
 }) => {
-  const [title, setTitle] = useState('');
-  const [amountStr, setAmountStr] = useState('');
-  const [payerId, setPayerId] = useState(members[0]?.id || '');
-  const [beneficiaryIds, setBeneficiaryIds] = useState<string[]>(members.map((m) => m.id));
-  const [category, setCategory] = useState<ExpenseCategory>('FOOD');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  const [note, setNote] = useState('');
+  // The parent mounts a new form for each opening. A background sync must
+  // not reset a half-completed form just because the members array changed.
+  const [title, setTitle] = useState(editExpense?.title ?? '');
+  const [amountStr, setAmountStr] = useState(editExpense?.amount.toString() ?? '');
+  const [payerId, setPayerId] = useState(editExpense?.payerId || members[0]?.id || '');
+  const [beneficiaryIds, setBeneficiaryIds] = useState<string[]>(
+    editExpense?.beneficiaryIds?.length ? editExpense.beneficiaryIds : members.map(m => m.id)
+  );
+  const [category, setCategory] = useState<ExpenseCategory>(editExpense?.category ?? 'FOOD');
+  const [date, setDate] = useState((editExpense?.date || new Date().toISOString()).split('T')[0]);
+  const [note, setNote] = useState(editExpense?.note ?? '');
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (editExpense) {
-      setTitle(editExpense.title);
-      setAmountStr(editExpense.amount.toString());
-      setPayerId(editExpense.payerId);
-      setBeneficiaryIds(
-        editExpense.beneficiaryIds && editExpense.beneficiaryIds.length > 0
-          ? editExpense.beneficiaryIds
-          : members.map((m) => m.id)
-      );
-      setCategory(editExpense.category);
-      setDate(editExpense.date.split('T')[0]);
-      setNote(editExpense.note || '');
-    } else {
-      setTitle('');
-      setAmountStr('');
-      setPayerId(members[0]?.id || '');
-      setBeneficiaryIds(members.map((m) => m.id));
-      setCategory('FOOD');
-      setDate(new Date().toISOString().split('T')[0]);
-      setNote('');
-    }
-    setError('');
-  }, [editExpense, isOpen, members]);
 
   if (!isOpen) return null;
 
@@ -119,7 +98,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
       return;
     }
 
-    onSave(
+    const failure = onSave(
       {
         title: title.trim(),
         amount: currentAmount,
@@ -131,6 +110,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
       },
       editExpense?.id
     );
+    if (failure) return setError(failure);
     onClose();
   };
 

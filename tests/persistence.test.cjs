@@ -108,12 +108,12 @@ test('cloud writes are ordered and a successful API write does not write through
   }, globals: { fetch: async (_, request) => {
     writes.push(JSON.parse(request.body).state);
     if (writes.length === 1) await new Promise((resolve) => { finishFirst = resolve; });
-    return { ok: true, json: async () => ({ success: true }) };
+    return { ok: true, json: async () => ({ success: true, updatedAt: '2026-12-01T00:00:00Z' }) };
   } } });
   localStorage.setItem('EQUIPAY_SUPABASE_CONFIG_V1', JSON.stringify({ url: 'https://example.test', anonKey: 'test' }));
   const { pushCloudState } = load('src/lib/supabase.ts');
-  const first = pushCloudState({ version: 1 });
-  const second = pushCloudState({ version: 2 });
+  const first = pushCloudState({ version: 1 }, null);
+  const second = pushCloudState({ version: 2 }, '2026-12-01T00:00:00Z');
   await flush();
   assert.equal(writes.length, 1);
   finishFirst();
@@ -163,17 +163,19 @@ test('individual payments reset only the paid debt and new spending starts from 
   assert.equal(debtsOf(reversed).find((debt) => debt.fromMemberId === a.id && debt.toMemberId === b.id).amount, 30);
 });
 
-test('SDK database errors are reported instead of false success', async () => {
+test('HTTP failures are reported without an unconditional SDK fallback', async () => {
+  let calls = 0;
   const { load, localStorage } = fixture({
     globals: { fetch: async () => ({ ok: false, status: 500 }) },
     modules: { '@supabase/supabase-js': { createClient: () => ({
-      from: () => ({ upsert: async () => ({ error: { message: 'Write denied' } }) }),
+      from: () => ({ upsert: async () => { calls++; return { error: null }; } }),
     }) } },
   });
   localStorage.setItem('EQUIPAY_SUPABASE_CONFIG_V1', JSON.stringify({ url: 'https://example.test', anonKey: 'test' }));
-  const result = await load('src/lib/supabase.ts').pushCloudState({});
+  const result = await load('src/lib/supabase.ts').pushCloudState({}, null);
   assert.equal(result.success, false);
-  assert.equal(result.error, 'Write denied');
+  assert.match(result.error, /500/);
+  assert.equal(calls, 0);
 });
 
 test('page persists payments, undo and archive through the common sync path; pending changes survive remount', async () => {
@@ -202,7 +204,7 @@ test('page persists payments, undo and archive through the common sync path; pen
     '@/lib/auth-crypto': { isPasswordHashed: () => true },
     '@/lib/supabase': {
       fetchCloudState: async () => { fetchCount++; return { state: null, error: 'offline' }; },
-      pushCloudState: async (state) => { writes.push(state); return { success: online, error: online ? undefined : 'offline' }; },
+      pushCloudState: async (state) => { writes.push(state); return { success: online, updatedAt: online ? '2026-12-01T00:00:00Z' : undefined, error: online ? undefined : 'offline' }; },
       subscribeToCloudChanges: () => null,
     },
   } });
@@ -210,7 +212,7 @@ test('page persists payments, undo and archive through the common sync path; pen
   const initial = structuredClone(storage.INITIAL_STATE);
   initial.expenses = [{ id: 'expense', title: 'Dinner', amount: 400, payerId: initial.members[0].id,
     beneficiaryIds: initial.members.map((m) => m.id), category: 'FOOD', date: '2026-09-27' }];
-  storage.saveState(initial);
+  storage.persistCopy({ state: initial, version: "2026-11-01T00:00:00Z", pending: false });
   storage.setCurrentUser(initial.users[0]);
   const Home = load('src/components/EquiPayApp.tsx').default;
   const render = () => { index = 0; const tree = Home(); mounted = true; return tree; };
@@ -460,4 +462,199 @@ test('Wrapped groups by Vietnam closing month and compares consecutive months on
   assert.equal(buildWrapped([p], [{ id: 'a', name: 'New' }]).awards[0].name, 'An');
   assert.equal(buildWrapped([p], [], [{ expenses: [] }]).change, null);
   assert.equal(buildWrapped([{ ...p, expenses: [] }], members), null);
+});
+
+const v1 = '2026-01-01T00:00:00.001Z';
+const v2 = '2026-01-01T00:00:00.002Z';
+const v3 = '2026-01-01T00:00:00.003Z';
+
+function syncFixture(transport) {
+  const { load, localStorage } = fixture({
+    modules: { '@/lib/supabase': transport },
+    globals: { confirm: () => true },
+  });
+  const storage = load('src/lib/storage.ts');
+  const { SyncSession } = load('src/lib/sync-session.ts');
+  const base = structuredClone(storage.INITIAL_STATE);
+  base.expenses = [{ id: 'old', amount: 10, beneficiaryIds: ['a'] }];
+  const notices = [];
+  const open = () => new SyncSession(storage.loadCopy(), () => {}, n => notices.push(n), async s => s);
+  storage.persistCopy({ state: base, version: v1, pending: false });
+  return { base, storage, localStorage, open, notices };
+}
+
+test('stale device adds an expense without undoing a newer split or dropping remote additions', async () => {
+  const writes = [];
+  const { open, base, storage } = syncFixture({
+    pushCloudState: async (state, version) => {
+      writes.push({ state, version });
+      return version === v1 ? { conflict: true } : { success: true, updatedAt: v3 };
+    },
+    fetchCloudState: async () => ({ updatedAt: v2, state: { ...base, expenses: [
+      { id: 'new' }, { ...base.expenses[0], beneficiaryIds: ['a', 'b'] },
+    ] } }),
+  });
+  const tab = open();
+  tab.edit({ ...base, expenses: [{ id: 'mine' }, ...base.expenses] });
+  await flush();
+  assert.deepEqual(writes.map(w => w.version), [v1, v2]);
+  const saved = storage.loadCopy();
+  assert.equal(saved.version, v3);
+  assert.equal(saved.pending, false);
+  assert.equal(saved.state.expenses.map(e => e.id).join(), 'new,mine,old');
+  assert.equal(saved.state.expenses[2].beneficiaryIds.join(), 'a,b');
+});
+
+test('concurrent edits to one expense stay local across reload until explicit backed-up resolution', async () => {
+  const { open, base, storage, localStorage, notices } = syncFixture({
+    pushCloudState: async () => ({ conflict: true }),
+    fetchCloudState: async () => ({ updatedAt: v2, state: { ...base, expenses: [{ id: 'old', amount: 20 }] } }),
+  });
+  const tab = open();
+  tab.edit({ ...base, expenses: [{ id: 'old', amount: 30 }] });
+  await flush();
+  tab.stop();
+  const next = open();
+  await next.refresh();
+  assert.ok(notices.at(-1).conflict);
+  assert.ok(storage.hasPendingSync());
+  assert.equal(storage.getInitialState().expenses[0].amount, 30);
+  await next.useCloud();
+  assert.equal(storage.getInitialState().expenses[0].amount, 20);
+  assert.equal(JSON.parse(localStorage.getItem('EQUIPAY_BEFORE_SYNC')).expenses[0].amount, 30);
+});
+
+test('a late GET cannot erase an edit, even when its POST is offline', async () => {
+  let finish;
+  const { open, base, storage } = syncFixture({
+    fetchCloudState: () => new Promise(resolve => { finish = resolve; }),
+    pushCloudState: async () => ({ success: false }),
+  });
+  const tab = open();
+  const running = tab.refresh();
+  tab.edit({ ...base, expenses: [{ id: 'draft' }, ...base.expenses] });
+  finish({ updatedAt: v2, state: base });
+  await running;
+  assert.ok(storage.hasPendingSync());
+  assert.equal(storage.getInitialState().expenses[0].id, 'draft');
+});
+
+test('a second edit during POST uses the acknowledged version, not the previous base', async () => {
+  let finish;
+  const versions = [];
+  const { open, base, storage } = syncFixture({
+    pushCloudState: async (_, version) => {
+      versions.push(version);
+      if (version === v1) return new Promise(resolve => { finish = resolve; });
+      return { success: true, updatedAt: v3 };
+    },
+  });
+  const tab = open();
+  tab.edit({ ...base, groupName: 'one' });
+  tab.edit({ ...base, groupName: 'two' });
+  finish({ success: true, updatedAt: v2 });
+  await flush();
+  assert.deepEqual(versions, [v1, v2]);
+  assert.equal(storage.loadCopy().state.groupName, 'two');
+  assert.equal(storage.loadCopy().version, v3);
+});
+
+test('stale or truncated snapshots are refused; explicit deletion and archiving are respected', async () => {
+  let remote;
+  const { open, base, storage, notices } = syncFixture({ fetchCloudState: async () => remote });
+  const tab = open();
+  remote = { state: { ...base, groupName: 'obsolete' }, updatedAt: '2025-01-01T00:00:00Z' };
+  await tab.refresh();
+  assert.equal(storage.getInitialState().groupName, base.groupName);
+  remote = { state: { ...base, expenses: [] }, updatedAt: v2 };
+  await tab.refresh();
+  assert.ok(notices.at(-1).conflict);
+  assert.equal(storage.getInitialState().expenses.length, 1);
+  remote.state.deletedExpenseIds = ['old'];
+  await tab.refresh();
+  assert.equal(storage.getInitialState().expenses.length, 0);
+  const { losesRecords, reconcile } = fixture().load('src/lib/reconcile.ts');
+  const closed = { ...base, expenses: [], history: [{ id: 'closed', expenses: base.expenses }] };
+  assert.equal(losesRecords(base, closed), false);
+  assert.equal(reconcile(base, { ...base, expenses: [...base.expenses, { id: 'extra' }] }, closed), null);
+});
+
+test('a lost POST response is acknowledged on retry without duplicating an expense', async () => {
+  let saved, n = 0;
+  const { base, open, storage } = syncFixture({
+    pushCloudState: async state => { saved = state; return ++n === 1 ? { success: false } : { conflict: true }; },
+    fetchCloudState: async () => ({ updatedAt: v2, state: saved }),
+  });
+  const tab = open();
+  tab.edit({ ...base, expenses: [...base.expenses, { id: 'new' }] });
+  await flush();
+  assert.ok(storage.hasPendingSync());
+  await open().refresh();
+  assert.equal(storage.getInitialState().expenses.length, 2);
+  assert.equal(storage.hasPendingSync(), false);
+  assert.equal(n, 2);
+});
+
+test('sync route requires a version, inserts only if absent, and rejects a stale writer before mirrors', async () => {
+  let current = null, mirrored = 0;
+  const table = {
+    insert(row) { return this.request(row, true); },
+    update(row) { return this.request(row, false); },
+    request(row, create) {
+      const filters = {};
+      return {
+        eq(key, value) { filters[key] = value; return this; },
+        select(column) { assert.equal(column, 'updated_at'); return this; },
+        async maybeSingle() {
+          if (create && current) return { error: { code: '23505' } };
+          if (!create) {
+            assert.equal(filters.id, 'default_group');
+            if (filters.updated_at !== current?.updated_at) return { data: null, error: null };
+          }
+          current = row;
+          return { data: { updated_at: row.updated_at } };
+        },
+      };
+    },
+  };
+  const client = { from(name) {
+    if (name === 'equipay_group_data') return table;
+    return { upsert: async () => { mirrored++; return { error: null }; } };
+  } };
+  const { load } = fixture({ modules: {
+    '@supabase/supabase-js': { createClient: () => client },
+    'next/server': { NextResponse: { json: (body, options) => ({ body, status: options?.status || 200 }) } },
+  } });
+  const { POST } = load('src/app/api/sync/route.ts');
+  const state = load('src/lib/storage.ts').INITIAL_STATE;
+  const post = (expectedUpdatedAt, groupName) => POST({
+    headers: { get: () => 'demo' },
+    json: async () => ({ state: { ...state, groupName }, expectedUpdatedAt }),
+  });
+  assert.equal((await post(undefined, 'legacy')).status, 428);
+  const initial = await post(null, 'new');
+  assert.equal(initial.status, 200);
+  assert.equal((await post(null, 'duplicate')).status, 409);
+  const results = await Promise.all([post(initial.body.updatedAt, 'A'), post(initial.body.updatedAt, 'B')]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  assert.equal(current.state_data.groupName, 'A');
+  assert.ok(Date.parse(current.updated_at) > Date.parse(initial.body.updatedAt));
+  assert.equal(mirrored, 4, 'only the two accepted writes update members and accounts');
+});
+
+test('legacy offline copy without a known base cannot replace an existing group on startup', async () => {
+  const { load, localStorage } = fixture({ modules: { '@/lib/supabase': {
+    pushCloudState: async (_, expected) => { assert.equal(expected, null); return { conflict: true }; },
+    fetchCloudState: async () => ({ updatedAt: v2, state: { ...state, expenses: [{ id: 'remote' }] } }),
+  } } });
+  const storage = load('src/lib/storage.ts');
+  const state = { ...storage.INITIAL_STATE, expenses: [{ id: 'local' }] };
+  localStorage.setItem('EQUIPAY_STATE_V3', JSON.stringify(state));
+  localStorage.setItem('EQUIPAY_PENDING_SYNC_V1', 'true');
+  const { SyncSession } = load('src/lib/sync-session.ts');
+  let notice;
+  await new SyncSession(storage.loadCopy(), () => {}, n => { notice = n; }, async s => s).refresh();
+  assert.equal(notice.conflict, true);
+  assert.equal(storage.getInitialState().expenses[0].id, 'local');
+  assert.ok(storage.hasPendingSync());
 });
